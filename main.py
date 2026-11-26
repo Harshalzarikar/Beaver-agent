@@ -1,14 +1,16 @@
 """
 Production API — FastAPI application with health checks, error handling, CORS,
-rate limiting, input validation, and JWT / API key authentication.
+rate limiting, input validation, and API key authentication.
 """
+
+import asyncio
 import time
 import uvicorn
 import uuid
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Request, Depends, Header
+from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 import json
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -18,7 +20,7 @@ from src.core.graph import graph
 from src.config import settings
 from src.utils.db import db
 from src.utils.logger import get_logger
-from src.middleware.auth import get_current_user_id
+from src.middleware.auth import verify_api_key
 from typing import Optional
 
 logger = get_logger(__name__)
@@ -42,7 +44,7 @@ app = FastAPI(
     version="1.0.0",
     description="Production Multi-Agent Sales Orchestrator",
     lifespan=lifespan,
-    docs_url="/docs" if settings.debug else None,   # hide Swagger in production
+    docs_url="/docs" if settings.debug else None,  # hide Swagger in production
     redoc_url="/redoc" if settings.debug else None,
 )
 
@@ -59,32 +61,6 @@ app.add_middleware(
 )
 
 
-# --- SaaS Authentication (API Key or JWT) ---
-def verify_saas_auth(
-    x_api_key: Optional[str] = Header(default=None),
-    user_id: Optional[str] = Depends(get_current_user_id),
-) -> Optional[str]:
-    """
-    SaaS Authentication: Requires a valid API key (for backend) OR a valid JWT (for frontend).
-    """
-    # 1. Check API Key
-    if settings.api_key and x_api_key == settings.api_key:
-        return user_id or "system_api"
-
-    # 2. Check JWT User
-    if user_id:
-        return user_id
-
-    # 3. Fail open ONLY in debug mode if no secrets are configured
-    if settings.debug:
-        return None
-        
-    raise HTTPException(
-        status_code=401,
-        detail="Unauthorized. Provide a valid Supabase JWT or X-API-Key header."
-    )
-
-
 # --- Request / Response Models ---
 class ProcessRequest(BaseModel):
     email_text: str = Field(
@@ -95,7 +71,7 @@ class ProcessRequest(BaseModel):
     )
     thread_id: Optional[str] = Field(
         default=None,
-        description="Optional session/thread ID for multi-turn tracking.",
+        description="Optional correlation id stored with the history record.",
     )
 
 
@@ -115,6 +91,7 @@ class HistoryRecord(BaseModel):
     company: Optional[str]
     draft: str
     created_at: str
+    time_ms: int = 0
 
 
 # --- Endpoints ---
@@ -153,14 +130,16 @@ async def json_version():
 async def process_email(
     request: Request,
     req: ProcessRequest,
-    user_id: Optional[str] = Depends(verify_saas_auth),
+    user_id: Optional[str] = Depends(verify_api_key),
 ):
     """
     Main endpoint: Runs the full multi-agent orchestrator on an inbound email.
     Streams progress using Server-Sent Events (SSE).
     """
     thread_id = req.thread_id or str(uuid.uuid4())
-    logger.info(f"📨 New email [Thread: {thread_id}] user={user_id or 'anon'} ({len(req.email_text)} chars)")
+    logger.info(
+        f"📨 New email [Thread: {thread_id}] user={user_id or 'anon'} ({len(req.email_text)} chars)"
+    )
 
     async def event_generator():
         start = time.time()
@@ -178,15 +157,20 @@ async def process_email(
                     "recursion_limit": settings.recursion_limit,
                     "configurable": {"thread_id": thread_id},
                 },
-                stream_mode="updates"
+                stream_mode="updates",
             ):
                 # event is a dict where key is the node name and value is the state update
                 for node_name, state_update in event.items():
-                    # Update our local copy of the final state
-                    final_state.update(state_update)
-                    
-                    # Yield progress to the client
-                    yield f"data: {json.dumps({'type': 'update', 'node': node_name, 'state': state_update})}\n\n"
+                    # stream_mode=updates returns each node's delta. messages
+                    # would otherwise be replaced by the last node only.
+                    update = dict(state_update)
+                    if update.get("messages") is not None:
+                        prior = list(final_state.get("messages") or [])
+                        update["messages"] = prior + list(update["messages"])
+                    final_state.update(update)
+
+                    progress = {"type": "update", "node": node_name, "state": update}
+                    yield f"data: {json.dumps(progress)}\n\n"
 
             # After the stream completes, save to the database
             category = final_state.get("category", "Unknown")
@@ -197,20 +181,30 @@ async def process_email(
             elapsed_ms = int((time.time() - start) * 1000)
 
             try:
-                db.save_record(
+                await asyncio.to_thread(
+                    db.save_record,
                     category=category,
                     company=company or "N/A",
                     draft=draft,
                     thread_id=thread_id,
                     user_id=user_id,
+                    time_ms=elapsed_ms,
                 )
             except Exception as e:
                 logger.error(f"DB save failed: {e}")
 
             logger.info(f"✅ Done in {elapsed_ms}ms | {category} | Thread={thread_id}")
-            
-            # Send final payload
-            yield f"data: {json.dumps({'type': 'complete', 'result': {'thread_id': thread_id, 'category': category, 'company': company, 'draft': draft, 'revisions': revisions, 'time_ms': elapsed_ms, 'trace': trace}})}\n\n"
+
+            result = {
+                "thread_id": thread_id,
+                "category": category,
+                "company": company,
+                "draft": draft,
+                "revisions": revisions,
+                "time_ms": elapsed_ms,
+                "trace": trace,
+            }
+            yield f"data: {json.dumps({'type': 'complete', 'result': result})}\n\n"
 
         except Exception as e:
             logger.error(f"Graph execution failed: {e}")
@@ -226,14 +220,19 @@ async def process_email(
 )
 async def get_history(
     limit: int = 20,
-    user_id: Optional[str] = Depends(verify_saas_auth),
+    user_id: Optional[str] = Depends(verify_api_key),
 ):
-    """Returns the most recent processed email records (max 100). Filters by user if authenticated."""
+    """Returns the most recent processed email records (max 100)."""
     if limit > 100:
         limit = 100
     try:
         filter_id = user_id if user_id != "system_api" else None
-        records = db.get_recent_records(limit=limit, user_id=filter_id)
+        records = await asyncio.to_thread(
+            db.get_recent_records, limit=limit, user_id=filter_id
+        )
+        for record in records:
+            record["time_ms"] = int(record.get("time_ms") or 0)
+            record["created_at"] = str(record.get("created_at") or "")
         return records
     except Exception as e:
         logger.error(f"History fetch failed: {e}")
@@ -241,14 +240,14 @@ async def get_history(
 
 
 @app.get("/usage", tags=["Data"])
-async def get_usage(user_id: Optional[str] = Depends(verify_saas_auth)):
+async def get_usage(user_id: Optional[str] = Depends(verify_api_key)):
     """
-    Returns the current user's email processing stats for the current month.
-    Used by the dashboard for the usage meter.
+    Returns email processing stats for the current month.
+    Used by the dashboard.
     """
     try:
         filter_id = user_id if user_id != "system_api" else None
-        stats = db.get_usage_stats(user_id=filter_id)
+        stats = await asyncio.to_thread(db.get_usage_stats, user_id=filter_id)
         return stats
     except Exception as e:
         logger.error(f"Usage fetch failed: {e}")

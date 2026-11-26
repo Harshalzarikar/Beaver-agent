@@ -39,8 +39,8 @@ const FEATURES = [
 const STEPS = [
   {
     num: '01',
-    title: 'Paste or Connect',
-    desc: 'Drop in an email or connect your Gmail inbox. Beaver processes inbound emails automatically via the poller.',
+    title: 'Paste an email',
+    desc: 'Drop an inbound email into the workspace. Beaver does not connect to a mailbox.',
   },
   {
     num: '02',
@@ -56,69 +56,29 @@ const STEPS = [
 
 const PLANS = [
   {
-    name: 'Free',
-    price: '$0',
-    period: '/month',
-    desc: 'Perfect for trying out Beaver Agent.',
-    cta: 'Get Started Free',
-    ctaLink: '/signup',
-    highlight: false,
-    features: [
-      '50 emails / month',
-      'All 5 agents',
-      'Web research',
-      'Email history (7 days)',
-      'Community support',
-    ],
-    missing: ['Custom API keys', 'Gmail integration', 'Priority processing'],
-  },
-  {
-    name: 'Pro',
-    price: '$29',
-    period: '/month',
-    desc: 'For sales teams and power users.',
-    cta: 'Start Pro Trial',
-    ctaLink: '/signup?plan=pro',
-    highlight: true,
-    badge: 'Most Popular',
-    features: [
-      '1,000 emails / month',
-      'All 5 agents',
-      'Web research',
-      'Unlimited history',
-      'Custom API keys',
-      'Gmail integration',
-      'Priority LLMs',
-      'Email support',
-    ],
-    missing: [],
-  },
-  {
-    name: 'Enterprise',
-    price: 'Custom',
+    name: 'Self-hosted',
+    price: 'Your keys',
     period: '',
-    desc: 'For large teams with custom needs.',
-    cta: 'Contact Sales',
-    ctaLink: 'mailto:sales@beaveragent.com',
-    highlight: false,
+    desc: 'Run the API and this UI yourself. There is no hosted billing.',
+    cta: 'Open workspace',
+    ctaLink: '/login',
+    highlight: true,
     features: [
-      'Unlimited emails',
-      'All Pro features',
-      'Team seats & roles',
-      'SSO / SAML',
-      'On-premise option',
-      'Dedicated SLA',
-      'Priority support',
+      'Five LangGraph agents',
+      'Gemini, with Groq fallback',
+      'Optional Tavily research',
+      'SQLite or Postgres history',
+      'API key on the server',
     ],
     missing: [],
   },
 ];
 
 const STATS = [
-  { value: '10K+', label: 'Emails Processed' },
-  { value: '< 5s', label: 'Avg Pipeline Time' },
-  { value: '94%', label: 'Draft Approval Rate' },
   { value: '5', label: 'Specialized Agents' },
+  { value: 'Gemini', label: 'Primary model' },
+  { value: 'Groq', label: 'Fallback model' },
+  { value: 'SQLite', label: 'Default history' },
 ];
 
 function AnimatedSection({ children, className }) {
@@ -158,11 +118,10 @@ export default function LandingPage() {
           <div className={styles.navLinks}>
             <a href="#features" className={styles.navLink}>Features</a>
             <a href="#how-it-works" className={styles.navLink}>How it Works</a>
-            <a href="#pricing" className={styles.navLink}>Pricing</a>
+            <a href="#pricing" className={styles.navLink}>Run it</a>
           </div>
           <div className={styles.navActions}>
-            <Link to="/login" className={styles.navLink} style={{marginRight: '1rem', fontWeight: 500}}>Login</Link>
-            <Link to="/signup" className={styles.navCta}>Sign Up Free</Link>
+            <Link to="/login" className={styles.navCta}>Open workspace</Link>
           </div>
         </div>
       </nav>
@@ -192,12 +151,9 @@ export default function LandingPage() {
               and quality-checks every word — all in under 5 seconds.
             </p>
             <div className={styles.heroCtas}>
-              <Link to="/signup" className={styles.ctaPrimary}>
-                Start for Free
+              <Link to="/login" className={styles.ctaPrimary}>
+                Open workspace
                 <span className={styles.ctaArrow}>→</span>
-              </Link>
-              <Link to="/login" className={styles.ctaSecondary}>
-                Log In
               </Link>
             </div>
           </motion.div>
@@ -263,7 +219,7 @@ export default function LandingPage() {
           </p>
         </AnimatedSection>
         <div className={styles.featuresGrid}>
-          {FEATURES.map((f, i) => (
+          {FEATURES.map((f) => (
             <AnimatedSection key={f.title}>
               <motion.div
                 className={styles.featureCard}
@@ -287,7 +243,7 @@ export default function LandingPage() {
             <h2 className={styles.sectionTitle}>From inbox to draft in three steps</h2>
           </AnimatedSection>
           <div className={styles.stepsGrid}>
-            {STEPS.map((step, i) => (
+            {STEPS.map((step) => (
               <AnimatedSection key={step.num}>
                 <div className={styles.stepCard}>
                   <div className={styles.stepNum}>{step.num}</div>
@@ -303,9 +259,9 @@ export default function LandingPage() {
       {/* ── PRICING ── */}
       <section id="pricing" className={styles.section}>
         <AnimatedSection>
-          <div className={styles.sectionTag}>Pricing</div>
-          <h2 className={styles.sectionTitle}>Simple, transparent pricing</h2>
-          <p className={styles.sectionSub}>Start free. Upgrade when you're ready.</p>
+          <div className={styles.sectionTag}>Run it</div>
+          <h2 className={styles.sectionTitle}>Self-hosted, with your own API keys</h2>
+          <p className={styles.sectionSub}>No accounts, subscriptions, or mailbox connection in this build.</p>
         </AnimatedSection>
         <div className={styles.pricingGrid}>
           {PLANS.map((plan) => (
@@ -315,7 +271,6 @@ export default function LandingPage() {
                 whileHover={{ y: -6 }}
                 transition={{ duration: 0.2 }}
               >
-                {plan.badge && <div className={styles.pricingBadge}>{plan.badge}</div>}
                 <div className={styles.planName}>{plan.name}</div>
                 <div className={styles.planPrice}>
                   {plan.price}<span className={styles.planPeriod}>{plan.period}</span>
@@ -333,11 +288,6 @@ export default function LandingPage() {
                       <span className={styles.featureCheck}>✓</span> {f}
                     </li>
                   ))}
-                  {plan.missing.map((f) => (
-                    <li key={f} className={`${styles.planFeature} ${styles.planFeatureMissing}`}>
-                      <span className={styles.featureCross}>✗</span> {f}
-                    </li>
-                  ))}
                 </ul>
               </motion.div>
             </AnimatedSection>
@@ -348,9 +298,9 @@ export default function LandingPage() {
       {/* ── CTA BANNER ── */}
       <section className={styles.ctaBanner}>
         <AnimatedSection className={styles.ctaBannerInner}>
-          <h2 className={styles.ctaBannerTitle}>Ready to automate your inbox?</h2>
+          <h2 className={styles.ctaBannerTitle}>Paste an email and run the pipeline</h2>
           <p className={styles.ctaBannerSub}>
-            Join hundreds of sales teams using Beaver Agent to respond faster and close more deals.
+            Classify, research, draft, and verify — then copy the result.
           </p>
           <Link to="/app" className={styles.ctaPrimary}>
             Go to Demo
@@ -368,7 +318,7 @@ export default function LandingPage() {
           </div>
           <div className={styles.footerLinks}>
             <a href="#features">Features</a>
-            <a href="#pricing">Pricing</a>
+            <a href="#pricing">Run it</a>
             <Link to="/app">Demo</Link>
             <a href="https://github.com/Harshalzarikar/Beaver-agent" target="_blank" rel="noreferrer">GitHub</a>
           </div>

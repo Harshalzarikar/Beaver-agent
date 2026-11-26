@@ -38,7 +38,7 @@ You need to build 4 specific Agents that talk to each other:
 #### Tech Stack
 
 - **Orchestration:** LangGraph (StateGraph, Conditional Edges).
-- **LLM:** Llama 3 (via Ollama) or GPT-4o-mini.
+- **LLM:** Google Gemini (`gemini-2.5-flash`), with Groq as fallback when `GROQ_API_KEY` is set.
 - **Tools:** Tavily Search API.
 - **Database:** SQLite (to save the "State" of the sales lead).
 
@@ -186,7 +186,7 @@ def should_continue(state):
 
 **Q8: How do you optimize costs for this system?**
 
-> Answer: "Model Routing strategy: Router uses a cheap model (Llama-3-8B). Writer uses a medium model. Verifier uses the smartest model (GPT-4o) to spot subtle errors."
+> Answer: "Model routing is configured per role in settings (router, writer, verifier, researcher). The default model is Gemini 2.5 Flash. If `GROQ_API_KEY` is set and `GOOGLE_API_KEY` is not, the factory uses Groq only."
 
 **Q9: How do you handle "Hallucinations" in the Research phase?**
 

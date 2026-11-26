@@ -2,9 +2,11 @@
 Research Agent — The Intelligence Gatherer.
 Interview Q9: Provides GROUNDED facts for the Writer to use.
 """
+
 from src.core.state import AgentState
 from src.core.factory import get_llm, get_search_tool
 from src.utils.logger import get_logger
+from src.utils.redactor import redactor
 
 logger = get_logger(__name__)
 
@@ -27,12 +29,17 @@ def researcher_node(state: AgentState) -> dict:
     llm = get_llm(role="researcher")
 
     # Step 1: Extract company or main topic from the email
-    extract_prompt = f"""Extract the primary company, organization, or main topic from this email to research. 
+    safe_email = redactor.redact(state["initial_email"])
+    extract_prompt = f"""Extract the company, organization, or topic to research.
 Return ONLY the name or topic, nothing else. If none found, return 'Unknown'.
 
-Email: {state['initial_email']}"""
+Email: {safe_email}"""
 
-    res = llm.invoke(extract_prompt)
+    try:
+        res = llm.invoke(extract_prompt)
+    except Exception as e:
+        logger.error(f"Researcher invocation failed: {e}")
+        raise RuntimeError(f"Researcher failed: {e}") from e
     company = (res.content if hasattr(res, "content") else str(res)).strip()
     logger.info(f"🔍 Entity extracted for research: {company}")
 
@@ -42,7 +49,9 @@ Email: {state['initial_email']}"""
         logger.info("Research skipped: Entity is Unknown.")
     else:
         try:
-            results = search.invoke(f"{company} overview products industry or key details")
+            results = search.invoke(
+                f"{company} overview products industry or key details"
+            )
             # Handle both string and list returns from Tavily
             if isinstance(results, str):
                 info = results

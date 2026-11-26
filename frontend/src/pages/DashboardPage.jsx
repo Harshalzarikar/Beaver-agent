@@ -16,18 +16,21 @@ const CATEGORY_COLORS = {
   Spam: '#f87171',
 };
 
-const PLAN_LIMITS = { free: 50, pro: 1000, enterprise: Infinity };
-
-// Mock volume data — replace with real API call
-const generateVolumeData = () => {
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  return days.map(day => ({
-    day,
-    leads: Math.floor(Math.random() * 30) + 5,
-    complaints: Math.floor(Math.random() * 10),
-    spam: Math.floor(Math.random() * 8),
-  }));
-};
+function volumeFromHistory(history) {
+  const buckets = new Map();
+  for (const record of history) {
+    const when = record.created_at ? new Date(record.created_at) : null;
+    const day = when && !Number.isNaN(when.getTime())
+      ? when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+      : 'Unknown';
+    if (!buckets.has(day)) buckets.set(day, { day, leads: 0, complaints: 0, spam: 0 });
+    const bucket = buckets.get(day);
+    if (record.category === 'Lead') bucket.leads += 1;
+    else if (record.category === 'Complaint') bucket.complaints += 1;
+    else bucket.spam += 1;
+  }
+  return [...buckets.values()].reverse();
+}
 
 function StatCard({ label, value, sub, color, icon }) {
   return (
@@ -62,25 +65,30 @@ export default function DashboardPage() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   const [history, setHistory] = useState([]);
+  const [usage, setUsage] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [volumeData] = useState(generateVolumeData());
-  const [plan] = useState('free'); // Will come from DB in full implementation
-
-  useEffect(() => {
-    fetchHistory();
-  }, []);
 
   const fetchHistory = async () => {
     try {
-      const res = await api.get('/history?limit=50');
-      setHistory(res.data || []);
+      const [historyRes, usageRes] = await Promise.all([
+        api.get('/history?limit=50'),
+        api.get('/usage'),
+      ]);
+      setHistory(historyRes.data || []);
+      setUsage(usageRes.data?.this_month || null);
     } catch {
-      // Backend may not have user-filtered history yet — use empty state
       setHistory([]);
+      setUsage(null);
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // Load history once when the dashboard mounts.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchHistory();
+  }, []);
 
   const handleSignOut = async () => {
     await signOut();
@@ -93,11 +101,13 @@ export default function DashboardPage() {
   const leads = history.filter(r => r.category === 'Lead').length;
   const complaints = history.filter(r => r.category === 'Complaint').length;
   const spam = history.filter(r => r.category === 'Spam').length;
-  const avgMs = total > 0
-    ? Math.round(history.reduce((s, r) => s + (r.time_ms || 0), 0) / total)
-    : 0;
+  const avgMs = usage?.avg_time_ms
+    || (total > 0
+      ? Math.round(history.reduce((s, r) => s + (r.time_ms || 0), 0) / total)
+      : 0);
 
-  const usagePercent = Math.min((total / PLAN_LIMITS[plan]) * 100, 100);
+  const monthTotal = usage?.total ?? total;
+  const volumeData = volumeFromHistory(history);
 
   const pieData = [
     { name: 'Leads', value: leads || 1, color: CATEGORY_COLORS.Lead },
@@ -123,28 +133,22 @@ export default function DashboardPage() {
         {/* Usage card */}
         <div className={styles.usageCard}>
           <div className={styles.usageHeader}>
-            <span className={styles.usagePlan}>{plan.toUpperCase()}</span>
-            <Link to="/settings" className={styles.upgradeLink}>Upgrade →</Link>
-          </div>
-          <div className={styles.usageBar}>
-            <div
-              className={styles.usageFill}
-              style={{ width: `${usagePercent}%`, background: usagePercent > 80 ? '#f59e0b' : 'var(--accent)' }}
-            />
+            <span className={styles.usagePlan}>THIS MONTH</span>
+            <Link to="/app" className={styles.upgradeLink}>Process →</Link>
           </div>
           <div className={styles.usageNumbers}>
-            {total} / {PLAN_LIMITS[plan] === Infinity ? '∞' : PLAN_LIMITS[plan]} emails
+            {monthTotal} emails
           </div>
         </div>
 
         {/* User */}
         <div className={styles.userSection}>
           <div className={styles.userAvatar}>
-            {user?.user_metadata?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || '?'}
+            {user?.name?.[0]?.toUpperCase() || '?'}
           </div>
           <div className={styles.userInfo}>
-            <div className={styles.userName}>{user?.user_metadata?.full_name || 'User'}</div>
-            <div className={styles.userEmail}>{user?.email}</div>
+            <div className={styles.userName}>{user?.name || 'Local user'}</div>
+            <div className={styles.userEmail}>{user?.apiKey ? 'API key set' : 'No API key'}</div>
           </div>
           <button className={styles.signOutBtn} onClick={handleSignOut} title="Sign out">↩</button>
         </div>
@@ -174,7 +178,7 @@ export default function DashboardPage() {
         <div className={styles.chartsGrid}>
           {/* Volume chart */}
           <div className={styles.chartCard}>
-            <div className={styles.chartTitle}>Email Volume — This Week</div>
+            <div className={styles.chartTitle}>Email Volume</div>
             <ResponsiveContainer width="100%" height={200}>
               <AreaChart data={volumeData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>

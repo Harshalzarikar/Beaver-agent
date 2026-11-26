@@ -1,9 +1,11 @@
 """
 Support Agent — Handles customer complaints on a separate path.
 """
+
 from src.core.state import AgentState
 from src.core.factory import get_llm
 from src.utils.logger import get_logger
+from src.utils.redactor import redactor
 
 logger = get_logger(__name__)
 
@@ -26,9 +28,13 @@ Write an empathetic, professional response that:
 4. Keeps it under 100 words
 
 Complaint:
-{state['initial_email']}"""
+{redactor.redact(state['initial_email'])}"""
 
-    draft = llm.invoke(prompt).content
+    try:
+        draft = llm.invoke(prompt).content
+    except Exception as e:
+        logger.error(f"Support invocation failed: {e}")
+        raise RuntimeError(f"Support failed: {e}") from e
 
     return {
         "draft_email": draft,

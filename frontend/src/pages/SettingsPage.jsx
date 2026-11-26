@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
 import styles from './SettingsPage.module.css';
@@ -40,27 +39,16 @@ function ApiKeyField({ label, envKey, value, onChange, placeholder }) {
 }
 
 export default function SettingsPage() {
-  const { user, signOut } = useAuth();
-  const [keys, setKeys] = useState({
-    googleApiKey: '',
-    tavilyApiKey: '',
-    groqApiKey: '',
-  });
+  const { user, signOut, updateApiKey } = useAuth();
+  const [apiKey, setApiKey] = useState(user?.apiKey || '');
   const [saving, setSaving] = useState(false);
 
   const handleSaveKeys = async () => {
     setSaving(true);
-    // In full implementation: POST to /settings/api-keys with JWT
-    await new Promise(r => setTimeout(r, 800)); // simulate
-    toast.success('API keys saved securely.');
+    updateApiKey(apiKey);
+    toast.success('API key saved in this browser.');
     setSaving(false);
   };
-
-  const PLAN_FEATURES = {
-    free: { name: 'Free', price: '$0/mo', limit: '50 emails/month', color: 'var(--text-secondary)' },
-    pro:  { name: 'Pro',  price: '$29/mo', limit: '1,000 emails/month', color: 'var(--accent)' },
-  };
-  const currentPlan = PLAN_FEATURES.free;
 
   return (
     <div className={styles.layout}>
@@ -77,11 +65,11 @@ export default function SettingsPage() {
         </nav>
         <div className={styles.userSection}>
           <div className={styles.userAvatar}>
-            {user?.email?.[0]?.toUpperCase() || '?'}
+            {user?.name?.[0]?.toUpperCase() || '?'}
           </div>
           <div className={styles.userInfo}>
-            <div className={styles.userName}>{user?.user_metadata?.full_name || 'User'}</div>
-            <div className={styles.userEmail}>{user?.email}</div>
+            <div className={styles.userName}>{user?.name || 'Local user'}</div>
+            <div className={styles.userEmail}>{user?.apiKey ? 'API key set' : 'No API key'}</div>
           </div>
         </div>
       </aside>
@@ -89,83 +77,41 @@ export default function SettingsPage() {
       <main className={styles.main}>
         <div className={styles.header}>
           <h1 className={styles.pageTitle}>Settings</h1>
-          <p className={styles.pageSub}>Manage your account, API keys, and billing</p>
+          <p className={styles.pageSub}>Workspace name and the API key sent to your server</p>
         </div>
 
         {/* Profile */}
         <Section title="Profile" sub="Your account information">
           <div className={styles.profileCard}>
             <div className={styles.profileAvatar}>
-              {user?.email?.[0]?.toUpperCase() || '?'}
+              {user?.name?.[0]?.toUpperCase() || '?'}
             </div>
             <div className={styles.profileInfo}>
-              <div className={styles.profileName}>{user?.user_metadata?.full_name || 'User'}</div>
-              <div className={styles.profileEmail}>{user?.email}</div>
-              <div className={styles.profileProvider}>
-                Signed in via {user?.app_metadata?.provider || 'email'}
-              </div>
+              <div className={styles.profileName}>{user?.name || 'Local user'}</div>
+              <div className={styles.profileEmail}>Stored only in this browser</div>
             </div>
           </div>
         </Section>
 
         {/* API Keys */}
         <Section
-          title="LLM API Keys"
-          sub="Add your own API keys to use Beaver Agent with your accounts. Keys are stored encrypted and never logged."
+          title="Server API key"
+          sub="Sent as X-API-Key. Model keys (Gemini, Groq, Tavily) stay in the server .env file."
         >
           <div className={styles.card}>
             <ApiKeyField
-              label="Google Gemini API Key"
-              envKey="GOOGLE_API_KEY"
-              value={keys.googleApiKey}
-              onChange={v => setKeys(k => ({ ...k, googleApiKey: v }))}
-            />
-            <ApiKeyField
-              label="Tavily Search API Key"
-              envKey="TAVILY_API_KEY"
-              value={keys.tavilyApiKey}
-              onChange={v => setKeys(k => ({ ...k, tavilyApiKey: v }))}
-            />
-            <ApiKeyField
-              label="Groq API Key (optional fallback)"
-              envKey="GROQ_API_KEY"
-              value={keys.groqApiKey}
-              onChange={v => setKeys(k => ({ ...k, groqApiKey: v }))}
+              label="API key"
+              envKey="API_KEY"
+              value={apiKey}
+              onChange={setApiKey}
+              placeholder="Leave blank if the server is in debug mode"
             />
             <div className={styles.saveRow}>
               <div className={styles.saveNote}>
-                🔒 Keys are encrypted with AES-256 and never sent to third parties.
+                Saved in localStorage on this browser. It is not encrypted and it is not a model key.
               </div>
               <button className={styles.saveBtn} onClick={handleSaveKeys} disabled={saving}>
-                {saving ? 'Saving…' : 'Save Keys'}
-              </button>
-            </div>
-          </div>
-        </Section>
-
-        {/* Billing */}
-        <Section title="Plan & Billing" sub="Manage your subscription">
-          <div className={styles.card}>
-            <div className={styles.planRow}>
-              <div>
-                <div className={styles.planName}>{currentPlan.name} Plan</div>
-                <div className={styles.planLimit}>{currentPlan.limit}</div>
-              </div>
-              <div className={styles.planPrice}>{currentPlan.price}</div>
-            </div>
-            <div className={styles.planDivider} />
-            <div className={styles.planUpgrade}>
-              <div>
-                <div className={styles.upgradeTitle}>Upgrade to Pro</div>
-                <div className={styles.upgradeDesc}>
-                  Get 1,000 emails/month, custom API keys, Gmail integration, and priority LLMs.
-                </div>
-              </div>
-              <button
-                className={styles.upgradeCta}
-                onClick={() => toast('Stripe checkout coming soon!', { icon: '💳' })}
-              >
-                Upgrade — $29/mo
+                {saving ? 'Saving…' : 'Save key'}
               </button>
             </div>
           </div>
@@ -184,14 +130,14 @@ export default function SettingsPage() {
             <div className={styles.planDivider} />
             <div className={styles.dangerRow}>
               <div>
-                <div className={styles.dangerTitle}>Delete account</div>
-                <div className={styles.dangerDesc}>Permanently removes all your data. This cannot be undone.</div>
+                <div className={styles.dangerTitle}>Clear this browser</div>
+                <div className={styles.dangerDesc}>Removes the saved name and API key from localStorage.</div>
               </div>
               <button
                 className={`${styles.dangerBtn} ${styles.dangerBtnRed}`}
-                onClick={() => toast.error('Please contact support to delete your account.')}
+                onClick={signOut}
               >
-                Delete Account
+                Clear
               </button>
             </div>
           </div>

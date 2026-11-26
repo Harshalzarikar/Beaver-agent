@@ -1,27 +1,38 @@
 """
 Pytest configuration and shared fixtures for the Beaver Agent test suite.
 """
+
+import tempfile
+
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 
 @pytest.fixture(scope="session")
 def client():
     """
     Creates a FastAPI TestClient for the full application.
-    Patches the global `db` object in main.py to use an isolated in-memory DB
-    so tests don't touch the real beaver.db file.
+    Uses an isolated SQLite file and allows requests without an API key
+    (DEBUG=true, API_KEY unset) unless a test patches the key.
     """
+    from src.config import settings
     from src.utils.db import Database
 
-    # Create a fresh in-memory database for the test session
+    settings.debug = True
+    settings.api_key = None
+
     test_db = Database()
-    test_db.db_name = "file:testmaindb?mode=memory&cache=shared"
+    test_db.database_url = None
+    test_db.is_postgres = False
+    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    tmp.close()
+    test_db.db_name = tmp.name
     test_db.init_db()
 
     with patch("main.db", test_db):
         from main import app
         from fastapi.testclient import TestClient
+
         with TestClient(app) as c:
             yield c
 
@@ -32,7 +43,10 @@ def mock_graph_result():
     return {
         "category": "Lead",
         "company_name": "Acme Corp",
-        "draft_email": "Dear John,\n\nThank you for your interest in our product. Let's schedule a call.\n\nBest regards,\nSales Team",
+        "draft_email": (
+            "Dear John,\n\nThank you for your interest in our product. "
+            "Let's schedule a call.\n\nBest regards,\nSales Team"
+        ),
         "revision_count": 1,
         "messages": [
             "📧 Email classified as: Lead",

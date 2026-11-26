@@ -1,25 +1,28 @@
 import axios from 'axios';
-import { supabase } from '../contexts/AuthContext';
+
+const API_BASE = import.meta.env.VITE_API_URL
+  || (import.meta.env.DEV ? 'http://localhost:8000' : '/api');
+
+function apiKeyHeader() {
+  try {
+    const raw = localStorage.getItem('beaver_workspace');
+    const apiKey = raw ? JSON.parse(raw).apiKey : '';
+    return apiKey ? { 'X-API-Key': apiKey } : {};
+  } catch {
+    return {};
+  }
+}
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000',
+  baseURL: API_BASE,
   timeout: 120000,
 });
 
-// Attach Supabase JWT to every request
-api.interceptors.request.use(async (config) => {
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.access_token) {
-      config.headers.Authorization = `Bearer ${session.access_token}`;
-    }
-  } catch {
-    // No session — proceed without auth header (public endpoints still work)
-  }
+api.interceptors.request.use((config) => {
+  config.headers = { ...config.headers, ...apiKeyHeader() };
   return config;
 });
 
-// Handle 401 → redirect to login
 api.interceptors.response.use(
   res => res,
   err => {
@@ -39,16 +42,12 @@ export const processEmail = (emailText, threadId) =>
   });
 
 export const processEmailStream = async (emailText, threadId, onEvent) => {
-  const { data: { session } } = await supabase.auth.getSession();
-  const headers = { 'Content-Type': 'application/json' };
-  
-  if (session?.access_token) {
-    headers.Authorization = `Bearer ${session.access_token}`;
-  }
+  const headers = {
+    'Content-Type': 'application/json',
+    ...apiKeyHeader(),
+  };
 
-  const url = `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/process`;
-  
-  const response = await fetch(url, {
+  const response = await fetch(`${API_BASE}/process`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ email_text: emailText, thread_id: threadId }),
@@ -82,7 +81,7 @@ export const processEmailStream = async (emailText, threadId, onEvent) => {
               const data = JSON.parse(dataStr);
               onEvent(data);
             } catch (err) {
-              console.error("SSE parse error", err);
+              console.error('SSE parse error', err);
             }
           }
         }

@@ -46,7 +46,7 @@ Beaver Agent is a **production-grade multi-agent system** built with [LangGraph]
 4. **Verify** the draft for quality, hallucinations, and tone
 5. **Handle complaints** with empathetic support responses
 
-The system features a **React 19 SaaS frontend** with Supabase authentication, a **FastAPI backend** with JWT auth and rate limiting, and full **Docker** containerization for production deployment.
+The system features a **React 19 frontend**, a **FastAPI backend** protected by an API key and rate limiting, and **Docker** Compose for running the API and UI together. Authentication is the server `API_KEY`. There is no hosted signup, billing, or mailbox connection.
 
 ---
 
@@ -55,12 +55,12 @@ The system features a **React 19 SaaS frontend** with Supabase authentication, a
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │                         React Frontend (Vite)                    │
-│  Landing Page → Auth (Supabase) → Dashboard → Email Processor    │
+│  Landing Page → API key → Dashboard → Email Processor           │
 └──────────────────────────┬───────────────────────────────────────┘
-                           │ HTTP / JWT
+                           │ HTTP / X-API-Key
 ┌──────────────────────────▼───────────────────────────────────────┐
 │                      FastAPI Backend                              │
-│  CORS · Rate Limiting · API Key Auth · Supabase JWT Verification │
+│  CORS · Rate Limiting · API Key Auth · Server-Sent Events        │
 └──────────────────────────┬───────────────────────────────────────┘
                            │
 ┌──────────────────────────▼───────────────────────────────────────┐
@@ -76,8 +76,7 @@ The system features a **React 19 SaaS frontend** with Supabase authentication, a
 └──────────────────────────────────────────────────────────────────┘
                            │
               ┌────────────▼────────────┐
-              │   SQLite / Supabase DB  │
-              │  Gmail API Integration  │
+              │   SQLite or Postgres    │
               └─────────────────────────┘
 ```
 
@@ -116,10 +115,8 @@ The system features a **React 19 SaaS frontend** with Supabase authentication, a
 | **Google Gemini** | Primary LLM provider |
 | **Groq (GPT-OSS 20B)** | Fallback LLM provider |
 | **Tavily** | Real-time web search for company research |
-| **SQLite** | Local persistent storage |
-| **Supabase** | Auth (JWT) + cloud database |
-| **Stripe** | Billing integration |
-| **Gmail API** | Email polling and sending |
+| **SQLite** | Default persistent storage |
+| **Postgres** | Optional, when `DATABASE_URL` is set |
 
 ### Frontend
 | Technology | Purpose |
@@ -130,7 +127,6 @@ The system features a **React 19 SaaS frontend** with Supabase authentication, a
 | **Framer Motion** | Animations |
 | **Recharts** | Dashboard charts |
 | **Lucide React** | Icon library |
-| **Supabase JS** | Authentication client |
 | **Axios** | HTTP client |
 
 ### DevOps
@@ -170,14 +166,11 @@ Beaver_Agent/
 │   │   ├── state.py            # Shared state (TypedDict)
 │   │   └── factory.py          # LLM factory with model routing + fallback
 │   ├── middleware/
-│   │   └── auth.py             # Supabase JWT verification
+│   │   └── auth.py             # API key check
 │   └── utils/
-│       ├── db.py               # SQLite database layer
+│       ├── db.py               # SQLite / Postgres database layer
 │       ├── logger.py           # Structured logging (UTF-8 safe)
-│       ├── redactor.py         # PII redaction (email, phone, CC)
-│       ├── email_service.py    # Gmail API integration
-│       ├── google_auth.py      # Google OAuth handler
-│       └── poller.py           # Background email poller
+│       └── redactor.py         # PII redaction (email, phone, CC)
 │
 ├── frontend/                   # React SaaS application
 │   ├── Dockerfile              # Nginx-served production build
@@ -190,7 +183,7 @@ Beaver_Agent/
 │       ├── main.jsx            # Vite entry point
 │       ├── index.css           # Global styles and design tokens
 │       ├── contexts/
-│       │   └── AuthContext.jsx # Supabase auth state management
+│       │   └── AuthContext.jsx # Local workspace + API key
 │       ├── hooks/
 │       │   └── useHealth.js    # API health check hook
 │       ├── services/
@@ -325,25 +318,13 @@ All configuration is managed through environment variables, loaded via [Pydantic
 | `MAX_REVISIONS` | `3` | Max Writer ↔ Verifier loops |
 | `RECURSION_LIMIT` | `15` | LangGraph hard recursion limit |
 
-### SaaS Configuration (optional)
+### Database (optional)
 
 | Variable | Description |
 |----------|-------------|
-| `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_ANON_KEY` | Supabase anonymous key (safe for browser) |
-| `SUPABASE_JWT_SECRET` | JWT secret for server-side verification |
-| `STRIPE_SECRET_KEY` | Stripe secret key for billing |
-| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
-| `STRIPE_PRO_PRICE_ID` | Stripe price ID for Pro plan |
+| `DATABASE_URL` | Postgres URL. When unset, the API uses SQLite (`DB_NAME`). |
 
-### Gmail Integration (optional)
-
-| Variable | Description |
-|----------|-------------|
-| `GOOGLE_CLIENT_ID` | OAuth 2.0 client ID |
-| `GOOGLE_CLIENT_SECRET` | OAuth 2.0 client secret |
-| `GOOGLE_REDIRECT_URI` | OAuth callback URL |
-| `POLL_INTERVAL` | Gmail polling interval in seconds (default: 60) |
+`thread_id` on `/process` is a correlation id stored with the history row. The graph does not keep conversation memory across requests.
 
 ---
 
@@ -371,13 +352,14 @@ Returns the API health status. No authentication required.
 POST /process
 ```
 
-Runs the full multi-agent pipeline on an inbound email.
+Runs the full multi-agent pipeline on an inbound email and streams Server-Sent Events (`text/event-stream`).
 
 **Headers:**
 | Header | Required | Description |
 |--------|----------|-------------|
 | `X-API-Key` | If `API_KEY` is set | Static API key |
-| `Authorization` | Optional | `Bearer <supabase_jwt>` for per-user tracking |
+
+**Event types:** `start`, `update` (per node), `complete` (final result), `error`.
 
 **Request Body:**
 ```json
@@ -387,9 +369,11 @@ Runs the full multi-agent pipeline on an inbound email.
 }
 ```
 
-**Response:**
+**`complete` event (`result`):**
 ```json
 {
+  "type": "complete",
+  "result": {
   "thread_id": "uuid",
   "category": "Lead",
   "company": "Acme Corp",
@@ -402,6 +386,7 @@ Runs the full multi-agent pipeline on an inbound email.
     "✍️ Draft v1 created",
     "⚖️ Verdict: APPROVED"
   ]
+  }
 }
 ```
 
@@ -413,7 +398,7 @@ Runs the full multi-agent pipeline on an inbound email.
 GET /history?limit=20
 ```
 
-Returns the most recent processed email records (max 100). Filters by user if authenticated.
+Returns the most recent processed email records (max 100), including `time_ms`.
 
 ### Usage Stats
 
@@ -447,19 +432,14 @@ The frontend is a full SaaS application built with **React 19** and **Vite 8**.
 | Route | Access | Description |
 |-------|--------|-------------|
 | `/` | Public | Marketing landing page |
-| `/login` | Public | Sign in (email/password or Google OAuth) |
-| `/signup` | Public | Create account |
-| `/app` | Protected | Email processing workspace |
-| `/dashboard` | Protected | Analytics with charts and usage stats |
-| `/settings` | Protected | Account and preferences |
+| `/login` | Public | Save a display name and optional API key in this browser |
+| `/app` | Workspace | Email processing workspace |
+| `/dashboard` | Workspace | History and `/usage` stats |
+| `/settings` | Workspace | API key stored in localStorage |
 
 ### Authentication
 
-Authentication is handled by **Supabase Auth** with support for:
-- Email/password sign-up and sign-in
-- Google OAuth (social login)
-- Automatic JWT token management and refresh
-- Protected route guards via `<ProtectedRoute>` wrapper
+The UI stores a display name and optional API key in `localStorage` and sends `X-API-Key` on API calls. Model provider keys are read by the server from its environment. They are not collected in the browser.
 
 ### Frontend Environment Variables
 
@@ -467,9 +447,9 @@ Create `frontend/.env.local`:
 
 ```env
 VITE_API_URL=http://localhost:8000
-VITE_SUPABASE_URL=https://your-project-id.supabase.co
-VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 ```
+
+Docker builds set `VITE_API_URL=/api`, which nginx proxies to the API service.
 
 ---
 
@@ -535,7 +515,7 @@ docker-compose up --build -d
 - **Multi-stage builds** — separate builder and runtime stages for smaller images
 - **Non-root user** — the API container runs as `appuser` (UID 1001)
 - **Health checks** — automatic container health monitoring
-- **Volume mounts** — SQLite database and OAuth tokens persist across restarts
+- **Volume mounts** — SQLite database persists on the `beaver-data` volume
 - **Service dependencies** — frontend waits for API to be healthy before starting
 - **Nginx reverse proxy** — serves static files and proxies `/api` requests to the backend
 
@@ -565,7 +545,7 @@ The GitHub Actions pipeline (`.github/workflows/ci.yml`) runs on every push and 
 ### Pipeline Stages
 
 ```
-Backend Tests → Security Scan → Frontend Build → Docker Build → Deploy
+Backend Tests → Security Scan → Frontend Build → Docker Build
 ```
 
 | Stage | What It Does |
@@ -573,8 +553,9 @@ Backend Tests → Security Scan → Frontend Build → Docker Build → Deploy
 | **Backend Tests** | `flake8` lint → `black` format check → `mypy` type check → `pytest` with coverage |
 | **Security Scan** | `bandit` static analysis → `pip-audit` dependency vulnerability scan |
 | **Frontend Build** | `yarn install` → `yarn lint` → `yarn build` |
-| **Docker Build** | Build image → smoke test (import validation) |
-| **Deploy** | Triggered only on push to `main` after all checks pass |
+| **Docker Build** | Build the API image → smoke test (import validation) |
+
+There is no deploy job. Shipping the image is a separate step you configure yourself.
 
 ---
 

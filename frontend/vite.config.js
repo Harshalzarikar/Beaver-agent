@@ -21,6 +21,10 @@ export default defineConfig({
         target: 'http://localhost:8000',
         changeOrigin: true,
       },
+      '/usage': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+      },
     },
   },
 

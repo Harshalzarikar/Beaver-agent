@@ -2,6 +2,7 @@
 Production Configuration — Single Source of Truth.
 Implements Model Routing: different tiers for different agents.
 """
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
 
@@ -31,8 +32,8 @@ class Settings(BaseSettings):
     researcher_temperature: float = 0.0
 
     # --- Graph Config ---
-    max_revisions: int = 3          # Max Writer↔Verifier loops
-    recursion_limit: int = 15       # Hard failsafe for LangGraph
+    max_revisions: int = 3  # Max Writer↔Verifier loops
+    recursion_limit: int = 15  # Hard failsafe for LangGraph
 
     # --- DB Config ---
     db_name: str = "beaver.db"
@@ -44,23 +45,13 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     # --- Security ---
-    # Optional API key for protecting the /process endpoint.
-    # If set, callers must send "X-API-Key: <value>" header.
+    # Optional API key. If set, callers must send "X-API-Key: <value>".
+    # If empty, protected routes allow traffic only when debug=True.
     api_key: Optional[str] = None
     # Comma-separated allowed CORS origins. Override in production.
-    allowed_origins: str = "http://localhost:5173,http://localhost:3000,https://beaver-frontend-4cgh.onrender.com"
+    allowed_origins: str = "http://localhost:5173,http://localhost:3000"
     # Maximum length (chars) of accepted email text. Guards against DoS.
     max_email_length: int = 10_000
-
-    # --- Google OAuth (Gmail integration) ---
-    google_client_id: Optional[str] = None
-    google_client_secret: Optional[str] = None
-    google_redirect_uri: str = "https://beaver-api.onrender.com/callback"
-    google_token_file: str = "token.json"
-
-    # --- Email Poller ---
-    # How often (seconds) to poll Gmail for new unread emails.
-    poll_interval: int = 60
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

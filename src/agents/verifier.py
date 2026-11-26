@@ -2,6 +2,7 @@
 Verifier Agent — The Quality Manager (Reflection Pattern).
 Interview Q5 & Q9: Reviews draft, checks for hallucinations, controls the loop.
 """
+
 from src.core.state import AgentState
 from src.core.factory import get_llm
 from src.utils.logger import get_logger
@@ -12,7 +13,7 @@ logger = get_logger(__name__)
 def verifier_node(state: AgentState) -> dict:
     """
     Quality control gate. Implements the Reflection Pattern.
-    
+
     Production features:
     - Citation Check (Q9): Verifies claims match research data.
     - Structured Feedback: Provides actionable critique, not vague rejection.
@@ -22,7 +23,7 @@ def verifier_node(state: AgentState) -> dict:
 
     llm = get_llm(role="verifier")
 
-    prompt = f"""You are a senior sales manager reviewing an email draft before it is sent to a prospect.
+    prompt = f"""You are a senior sales manager reviewing a draft before it is sent.
 
 REVIEW CRITERIA:
 1. TONE: Is it professional and warm (not robotic or aggressive)?
@@ -42,11 +43,17 @@ INSTRUCTIONS:
 - If the draft is excellent and passes ALL criteria, respond with exactly: APPROVE
 - If it needs changes, respond with: REVISE: [specific actionable feedback]"""
 
-    res = llm.invoke(prompt)
+    try:
+        res = llm.invoke(prompt)
+    except Exception as e:
+        logger.error(f"Verifier invocation failed: {e}")
+        raise RuntimeError(f"Verifier failed: {e}") from e
     critique = (res.content if hasattr(res, "content") else str(res)).strip()
 
     is_approved = "APPROVE" in critique.upper()
-    logger.info(f"⚖️ Verifier Decision: {'APPROVED ✅' if is_approved else 'REVISION NEEDED 🔄'}")
+    logger.info(
+        f"⚖️ Verifier Decision: {'APPROVED ✅' if is_approved else 'REVISION NEEDED 🔄'}"
+    )
 
     return {
         "critique": critique,

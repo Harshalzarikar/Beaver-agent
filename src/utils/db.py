@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import contextmanager
 from typing import Optional
 from src.config import settings
 from src.utils.logger import get_logger
@@ -8,6 +9,7 @@ logger = get_logger(__name__)
 try:
     import psycopg2
     from psycopg2.extras import DictCursor
+
     HAS_PSYCOPG2 = True
 except ImportError:
     HAS_PSYCOPG2 = False
@@ -16,20 +18,46 @@ except ImportError:
 class Database:
     def __init__(self):
         self.database_url = getattr(settings, "database_url", None)
-        self.is_postgres = bool(self.database_url and self.database_url.startswith("postgres"))
-        
+        self.is_postgres = bool(
+            self.database_url and self.database_url.startswith("postgres")
+        )
+
         if self.is_postgres and not HAS_PSYCOPG2:
             logger.error("PostgreSQL URL provided but psycopg2 is not installed!")
-            
+
         self.db_name = settings.db_name
 
+    @contextmanager
     def _connect_pg(self):
-        return psycopg2.connect(self.database_url)
+        conn = psycopg2.connect(self.database_url)
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
+    @contextmanager
     def _connect_sqlite(self):
-        """Create a thread-safe SQLite connection."""
-        is_uri = self.db_name.startswith("file:")
-        return sqlite3.connect(self.db_name, check_same_thread=False, uri=is_uri)
+        """Open a SQLite connection and always close it."""
+        is_uri = str(self.db_name).startswith("file:")
+        conn = sqlite3.connect(self.db_name, check_same_thread=False, uri=is_uri)
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _connect(self):
+        """Connection context manager for the configured backend."""
+        if self.is_postgres:
+            return self._connect_pg()
+        return self._connect_sqlite()
 
     def init_db(self):
         """Initialize all tables. Safe to call multiple times (idempotent)."""
@@ -63,7 +91,6 @@ class Database:
                         CREATE INDEX IF NOT EXISTS idx_processed_emails_user_id
                         ON processed_emails (user_id, created_at DESC)
                     """)
-                conn.commit()
             logger.info("PostgreSQL Database initialized.")
         else:
             with self._connect_sqlite() as conn:
@@ -84,7 +111,9 @@ class Database:
                 except Exception:
                     pass
                 try:
-                    conn.execute("ALTER TABLE processed_emails ADD COLUMN time_ms INTEGER DEFAULT 0")
+                    conn.execute(
+                        "ALTER TABLE processed_emails ADD COLUMN time_ms INTEGER DEFAULT 0"
+                    )
                 except Exception:
                     pass
 
@@ -122,20 +151,19 @@ class Database:
                         """INSERT INTO processed_emails
                            (thread_id, user_id, category, company, draft, time_ms)
                            VALUES (%s, %s, %s, %s, %s, %s)""",
-                        (thread_id, user_id, category, company, draft, time_ms)
+                        (thread_id, user_id, category, company, draft, time_ms),
                     )
-                conn.commit()
         else:
             with self._connect_sqlite() as conn:
                 conn.execute(
                     """INSERT INTO processed_emails
                        (thread_id, user_id, category, company, draft, time_ms)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (thread_id, user_id, category, company, draft, time_ms)
+                    (thread_id, user_id, category, company, draft, time_ms),
                 )
 
     def save_inbox_item(self, message_id: str, sender: str, subject: str, body: str):
-        """Persist a raw inbound email from the Gmail poller. Ignores duplicates."""
+        """Persist a raw inbound message. Ignores duplicates."""
         try:
             if self.is_postgres:
                 with self._connect_pg() as conn:
@@ -144,15 +172,14 @@ class Database:
                             """INSERT INTO inbox_items (message_id, sender, subject, body)
                                VALUES (%s, %s, %s, %s)
                                ON CONFLICT (message_id) DO NOTHING""",
-                            (message_id, sender, subject, body)
+                            (message_id, sender, subject, body),
                         )
-                    conn.commit()
             else:
                 with self._connect_sqlite() as conn:
                     conn.execute(
                         """INSERT OR IGNORE INTO inbox_items (message_id, sender, subject, body)
                            VALUES (?, ?, ?, ?)""",
-                        (message_id, sender, subject, body)
+                        (message_id, sender, subject, body),
                     )
         except Exception as e:
             logger.error(f"Failed to save inbox item {message_id}: {e}")
@@ -162,64 +189,67 @@ class Database:
         limit: int = 20,
         user_id: Optional[str] = None,
     ) -> list[dict]:
-        """
-        Retrieve the most recent processed email records.
-        """
+        """Retrieve the most recent processed email records."""
         if self.is_postgres:
             with self._connect_pg() as conn:
                 with conn.cursor(cursor_factory=DictCursor) as cur:
+                    columns = "thread_id, user_id, category, company, draft, time_ms, created_at"
                     if user_id:
                         cur.execute(
-                            """SELECT thread_id, user_id, category, company, draft, time_ms, created_at
+                            f"""SELECT {columns}
                                FROM processed_emails
                                WHERE user_id = %s
                                ORDER BY created_at DESC
                                LIMIT %s""",
-                            (user_id, limit)
+                            (user_id, limit),
                         )
                     else:
                         cur.execute(
-                            """SELECT thread_id, user_id, category, company, draft, time_ms, created_at
+                            f"""SELECT {columns}
                                FROM processed_emails
                                ORDER BY created_at DESC
                                LIMIT %s""",
-                            (limit,)
+                            (limit,),
                         )
                     return [dict(row) for row in cur.fetchall()]
         else:
             with self._connect_sqlite() as conn:
                 conn.row_factory = sqlite3.Row
+                columns = (
+                    "thread_id, user_id, category, company, draft, time_ms, created_at"
+                )
                 if user_id:
                     cursor = conn.execute(
-                        """SELECT thread_id, user_id, category, company, draft, time_ms, created_at
+                        f"""SELECT {columns}
                            FROM processed_emails
                            WHERE user_id = ?
                            ORDER BY created_at DESC
                            LIMIT ?""",
-                        (user_id, limit)
+                        (user_id, limit),
                     )
                 else:
                     cursor = conn.execute(
-                        """SELECT thread_id, user_id, category, company, draft, time_ms, created_at
+                        f"""SELECT {columns}
                            FROM processed_emails
                            ORDER BY created_at DESC
                            LIMIT ?""",
-                        (limit,)
+                        (limit,),
                     )
                 return [dict(row) for row in cursor.fetchall()]
 
     def get_usage_stats(self, user_id: Optional[str] = None) -> dict:
-        """
-        Returns usage stats for the current calendar month.
-        """
+        """Returns usage stats for the current calendar month."""
         if self.is_postgres:
             with self._connect_pg() as conn:
                 with conn.cursor(cursor_factory=DictCursor) as cur:
-                    base_where = "WHERE TO_CHAR(created_at, 'YYYY-MM') = TO_CHAR(CURRENT_DATE, 'YYYY-MM')"
-                    params = []
+                    base_where = (
+                        "WHERE TO_CHAR(created_at, 'YYYY-MM') "
+                        "= TO_CHAR(CURRENT_DATE, 'YYYY-MM')"
+                    )
+                    pg_params: tuple[str, ...] = ()
                     if user_id:
                         base_where += " AND user_id = %s"
-                        params.append(user_id)
+                        pg_params = (user_id,)
 
                     cur.execute(
                         f"""SELECT
@@ -229,7 +259,7 @@ class Database:
                             SUM(CASE WHEN category = 'Spam' THEN 1 ELSE 0 END) as spam,
                             AVG(time_ms) as avg_time_ms
                         FROM processed_emails {base_where}""",
-                        tuple(params)
+                        pg_params,
                     )
                     row = cur.fetchone()
                     return {
@@ -244,11 +274,13 @@ class Database:
         else:
             with self._connect_sqlite() as conn:
                 conn.row_factory = sqlite3.Row
-                base_where = "WHERE strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')"
-                params = ()
+                base_where = (
+                    "WHERE strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')"
+                )
+                sqlite_params: tuple[str, ...] = ()
                 if user_id:
                     base_where += " AND user_id = ?"
-                    params = (user_id,)
+                    sqlite_params = (user_id,)
 
                 cursor = conn.execute(
                     f"""SELECT
@@ -258,7 +290,7 @@ class Database:
                         SUM(CASE WHEN category = 'Spam' THEN 1 ELSE 0 END) as spam,
                         AVG(time_ms) as avg_time_ms
                     FROM processed_emails {base_where}""",
-                    params
+                    sqlite_params,
                 )
                 row = cursor.fetchone()
                 return {
@@ -270,5 +302,6 @@ class Database:
                         "avg_time_ms": int(row["avg_time_ms"] or 0),
                     }
                 }
+
 
 db = Database()

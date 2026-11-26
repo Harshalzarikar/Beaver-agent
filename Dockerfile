@@ -37,8 +37,8 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 # Copy application code
 COPY --chown=appuser:appgroup . .
 
-# Ensure the /app directory is writable so SQLite can create the beaver.db file
-RUN chown appuser:appgroup /app
+# SQLite lives on the beaver-data volume at /app/data
+RUN mkdir -p /app/data && chown -R appuser:appgroup /app
 
 # Switch to non-root user
 USER appuser
@@ -48,7 +48,7 @@ EXPOSE 8000
 
 # Health check — ensures the container is healthy before routing traffic
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" \
+    CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT','8000'))" \
     || exit 1
 
 # Start the production server using dynamic port from Render

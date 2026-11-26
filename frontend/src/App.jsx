@@ -39,8 +39,8 @@ export default function App() {
         <Routes>
           {/* Public */}
           <Route path="/" element={<LandingPage />} />
-          <Route path="/login"  element={<PublicRoute><AuthPage mode="login" /></PublicRoute>} />
-          <Route path="/signup" element={<PublicRoute><AuthPage mode="signup" /></PublicRoute>} />
+          <Route path="/login"  element={<PublicRoute><AuthPage /></PublicRoute>} />
+          <Route path="/signup" element={<Navigate to="/login" replace />} />
 
           {/* Protected App */}
           <Route path="/app"       element={<ProtectedRoute><AppPage /></ProtectedRoute>} />

@@ -2,6 +2,7 @@
 Production Graph — The Orchestrator with Supervisor + Reflection patterns.
 Interview Q2 & Q4 & Q5: Cyclic workflow with conditional edges and loop control.
 """
+
 from langgraph.graph import StateGraph, END
 from src.core.state import AgentState
 from src.agents.router import router_node
@@ -18,7 +19,7 @@ logger = get_logger(__name__)
 def build_graph():
     """
     Assembles the Sales Team Orchestrator.
-    
+
     Flow:
         Email → Router → [Lead] → Researcher → Writer ↔ Verifier → END
                        → [Complaint] → Support → END
@@ -64,7 +65,7 @@ def build_graph():
     def should_continue(state: AgentState) -> str:
         """
         The 'Secret Sauce' — decides if the draft needs another pass.
-        
+
         Two safeguards against infinite loops:
         1. State Counter: revision_count >= max_revisions → force END
         2. Recursion Limit: set on graph.compile() as a hard failsafe
@@ -78,7 +79,9 @@ def build_graph():
 
         # Safeguard 2: Max revision limit (Interview Q5)
         if state.get("revision_count", 0) >= settings.max_revisions:
-            logger.warning(f"⚠️ Max revisions ({settings.max_revisions}) reached — forcing approval.")
+            logger.warning(
+                f"⚠️ Max revisions ({settings.max_revisions}) reached — forcing approval."
+            )
             return "approved"
 
         # Otherwise: send back to Writer with critique
@@ -97,6 +100,8 @@ def build_graph():
     # --- Linear Edge: Complaint Path ---
     workflow.add_edge("support", END)
 
+    # No checkpointer: thread_id is a correlation id for logs and history,
+    # not conversation memory across requests.
     compiled = workflow.compile()
     logger.info(f"📊 Graph compiled (recursion_limit={settings.recursion_limit})")
 

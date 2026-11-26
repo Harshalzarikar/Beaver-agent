@@ -7,7 +7,9 @@ WORKDIR /app
 COPY package.json yarn.lock ./
 RUN yarn install --frozen-lockfile
 
-# Copy source and build
+# Copy source and build. /api is the nginx proxy path in compose.
+ARG VITE_API_URL=/api
+ENV VITE_API_URL=$VITE_API_URL
 COPY . .
 RUN yarn build
 

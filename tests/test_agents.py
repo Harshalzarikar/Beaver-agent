@@ -2,13 +2,13 @@
 Unit tests for individual agent nodes.
 All LLM calls are mocked — tests validate logic, routing, and state transitions.
 """
-import pytest
-from unittest.mock import MagicMock, patch
 
+from unittest.mock import MagicMock, patch
 
 # ---------------------------------------------------------------------------
 # Router Agent
 # ---------------------------------------------------------------------------
+
 
 class TestRouterNode:
     """Tests for the email classification router."""
@@ -22,6 +22,7 @@ class TestRouterNode:
     def _make_pydantic_result(self, category: str, sender: str = "Test User"):
         """Simulate a structured output Pydantic result from the LLM."""
         from src.agents.router import EmailClassification
+
         return EmailClassification(
             category=category,
             sender_name=sender,
@@ -38,6 +39,7 @@ class TestRouterNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.router import router_node
+
             result = router_node(state)
 
         assert result["category"] == "Lead"
@@ -55,6 +57,7 @@ class TestRouterNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.router import router_node
+
             result = router_node(state)
 
         assert result["category"] == "Complaint"
@@ -69,6 +72,7 @@ class TestRouterNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.router import router_node
+
             result = router_node(state)
 
         assert result["category"] == "Spam"
@@ -83,6 +87,7 @@ class TestRouterNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.router import router_node
+
             result = router_node(state)
 
         # Should not raise — fallback handles it gracefully
@@ -93,6 +98,7 @@ class TestRouterNode:
 # ---------------------------------------------------------------------------
 # Writer Agent
 # ---------------------------------------------------------------------------
+
 
 class TestWriterNode:
 
@@ -117,6 +123,7 @@ class TestWriterNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.writer import writer_node
+
             result = writer_node(state)
 
         assert "draft_email" in result
@@ -134,6 +141,7 @@ class TestWriterNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.writer import writer_node
+
             result = writer_node(state)
 
         assert result["revision_count"] == 3
@@ -150,22 +158,46 @@ class TestWriterNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.writer import writer_node
+
             writer_node(state)
 
         # Verify critique was passed into the prompt
         call_args = mock_llm.invoke.call_args[0][0]
         assert critique in call_args
 
+    def test_redacts_email_before_llm(self):
+        state = self._make_state()
+        state["initial_email"] = "Contact me at sarah@acme.com about a purchase."
+
+        with patch("src.agents.writer.get_llm") as mock_factory:
+            mock_llm = MagicMock()
+            mock_response = MagicMock()
+            mock_response.content = "Draft"
+            mock_llm.invoke.return_value = mock_response
+            mock_factory.return_value = mock_llm
+
+            from src.agents.writer import writer_node
+
+            writer_node(state)
+
+        call_args = mock_llm.invoke.call_args[0][0]
+        assert "sarah@acme.com" not in call_args
+        assert "[EMAIL_REDACTED]" in call_args
+
 
 # ---------------------------------------------------------------------------
 # Verifier Agent
 # ---------------------------------------------------------------------------
 
+
 class TestVerifierNode:
 
     def _make_state(self):
         return {
-            "draft_email": "Dear Acme Corp,\n\nThank you for your interest. Let's schedule a call.\n\nBest,\nSales",
+            "draft_email": (
+                "Dear Acme Corp,\n\nThank you for your interest. "
+                "Let's schedule a call.\n\nBest,\nSales"
+            ),
             "company_name": "Acme Corp",
             "company_info": "Acme Corp is a widget manufacturer.",
             "messages": [],
@@ -182,6 +214,7 @@ class TestVerifierNode:
             mock_factory.return_value = mock_llm
 
             from src.agents.verifier import verifier_node
+
             result = verifier_node(state)
 
         assert "APPROVE" in result["critique"].upper()
@@ -193,11 +226,14 @@ class TestVerifierNode:
         with patch("src.agents.verifier.get_llm") as mock_factory:
             mock_llm = MagicMock()
             mock_response = MagicMock()
-            mock_response.content = "REVISE: Add a stronger call-to-action and mention the product."
+            mock_response.content = (
+                "REVISE: Add a stronger call-to-action and mention the product."
+            )
             mock_llm.invoke.return_value = mock_response
             mock_factory.return_value = mock_llm
 
             from src.agents.verifier import verifier_node
+
             result = verifier_node(state)
 
         assert "REVISE" in result["critique"]
@@ -207,6 +243,7 @@ class TestVerifierNode:
 # ---------------------------------------------------------------------------
 # Researcher Agent
 # ---------------------------------------------------------------------------
+
 
 class TestResearcherNode:
 
@@ -221,6 +258,7 @@ class TestResearcherNode:
 
         with patch("src.agents.researcher.get_search_tool", return_value=None):
             from src.agents.researcher import researcher_node
+
             result = researcher_node(state)
 
         assert result["company_name"] == "Unknown"
@@ -243,6 +281,7 @@ class TestResearcherNode:
                 mock_factory.return_value = mock_llm
 
                 from src.agents.researcher import researcher_node
+
                 result = researcher_node(state)
 
         assert result["company_name"] == "Acme Corp"

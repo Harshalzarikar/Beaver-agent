@@ -2,9 +2,9 @@
 API integration tests for the Beaver Agent FastAPI application.
 Tests cover: health check, process endpoint, input validation, auth, and history.
 """
+
 import json
 
-import pytest
 from unittest.mock import patch
 
 from tests.sse_helpers import (
@@ -13,10 +13,10 @@ from tests.sse_helpers import (
     parse_sse_process_response,
 )
 
-
 # ---------------------------------------------------------------------------
 # Health Check
 # ---------------------------------------------------------------------------
+
 
 def test_root_returns_service_metadata(client):
     response = client.get("/")
@@ -47,6 +47,7 @@ def test_json_version_returns_version_info(client):
 # ---------------------------------------------------------------------------
 # /process — Success paths
 # ---------------------------------------------------------------------------
+
 
 def test_process_lead_email(client, sample_lead_email, mock_graph_result):
     with patch("main.graph.astream", mock_graph_astream(mock_graph_result)):
@@ -90,6 +91,7 @@ def test_process_uses_provided_thread_id(client, sample_lead_email, mock_graph_r
 # /process — Input validation
 # ---------------------------------------------------------------------------
 
+
 def test_process_rejects_empty_email(client):
     response = client.post("/process", json={"email_text": ""})
     assert response.status_code == 422
@@ -111,9 +113,12 @@ def test_process_rejects_missing_email_field(client):
 # /process — Error handling
 # ---------------------------------------------------------------------------
 
+
 def test_process_handles_graph_exception(client, sample_lead_email):
     """If the agent graph raises, the API should emit an SSE error (not crash)."""
-    with patch("main.graph.astream", mock_graph_astream_error(RuntimeError("LLM timeout"))):
+    with patch(
+        "main.graph.astream", mock_graph_astream_error(RuntimeError("LLM timeout"))
+    ):
         response = client.post("/process", json={"email_text": sample_lead_email})
 
     assert response.status_code == 200
@@ -130,6 +135,7 @@ def test_process_handles_graph_exception(client, sample_lead_email):
 # ---------------------------------------------------------------------------
 # /process — Authentication
 # ---------------------------------------------------------------------------
+
 
 def test_process_accepts_valid_api_key(client, sample_lead_email, mock_graph_result):
     """When API_KEY is configured, correct header must be accepted."""
@@ -165,6 +171,7 @@ def test_process_rejects_missing_api_key_when_required(client, sample_lead_email
 # /history
 # ---------------------------------------------------------------------------
 
+
 def test_history_returns_list(client):
     with patch("main.db.get_recent_records", return_value=[]):
         response = client.get("/history")
@@ -181,10 +188,73 @@ def test_history_limit_capped_at_100(client):
     mock_get.assert_called_once_with(limit=100, user_id=None)
 
 
+def test_usage_returns_monthly_stats(client):
+    with patch(
+        "main.db.get_usage_stats",
+        return_value={
+            "this_month": {
+                "total": 2,
+                "leads": 1,
+                "complaints": 1,
+                "spam": 0,
+                "avg_time_ms": 15,
+            }
+        },
+    ):
+        response = client.get("/usage")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["this_month"]["total"] == 2
+    assert data["this_month"]["leads"] == 1
+
+
+def test_process_trace_accumulates_node_messages(client, sample_lead_email):
+    """Each node's messages must survive into the final trace."""
+
+    async def _astream(*_args, **_kwargs):
+        yield {
+            "router": {"category": "Lead", "messages": ["step-a"], "revision_count": 0}
+        }
+        yield {
+            "writer": {
+                "category": "Lead",
+                "company_name": "Acme Corp",
+                "draft_email": "Hello",
+                "revision_count": 1,
+                "messages": ["step-b"],
+            }
+        }
+
+    with patch("main.graph.astream", _astream):
+        response = client.post("/process", json={"email_text": sample_lead_email})
+
+    assert response.status_code == 200
+    data = parse_sse_process_response(response)
+    assert data["trace"] == ["step-a", "step-b"]
+
+
+def test_process_is_rate_limited(client, sample_lead_email, mock_graph_result):
+    """The /process limiter must eventually return 429."""
+    codes = []
+    with patch("main.graph.astream", mock_graph_astream(mock_graph_result)):
+        for _ in range(25):
+            response = client.post("/process", json={"email_text": sample_lead_email})
+            codes.append(response.status_code)
+            if response.status_code == 429:
+                break
+    assert 429 in codes
+
+
 def test_history_returns_records(client):
     """History endpoint should return whatever the DB returns."""
     fake_records = [
-        {"thread_id": "t1", "category": "Lead", "company": "Acme", "draft": "Dear...", "created_at": "2026-01-01 12:00:00"},
+        {
+            "thread_id": "t1",
+            "category": "Lead",
+            "company": "Acme",
+            "draft": "Dear...",
+            "created_at": "2026-01-01 12:00:00",
+        },
     ]
     with patch("main.db.get_recent_records", return_value=fake_records):
         response = client.get("/history?limit=5")
@@ -192,4 +262,3 @@ def test_history_returns_records(client):
     data = response.json()
     assert len(data) == 1
     assert data[0]["category"] == "Lead"
-
